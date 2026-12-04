@@ -1,0 +1,32 @@
+# Core Qwen3-TTS engine (pinned to upstream qwen-tts compatibility)
+qwen-tts>=0.1.1
+transformers==4.57.3
+accelerate==1.12.0
+huggingface-hub>=0.26.0
+einops>=0.8.0
+onnxruntime>=1.19.0
+sox>=1.5.0
+
+# Audio processing & encoding
+numpy>=1.26.0
+scipy>=1.13.0
+soundfile>=0.12.1
+librosa>=0.10.2
+pydub>=0.25.1
+faster-whisper>=1.1.0
+
+# Production API server
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+pydantic>=2.9.0
+pydantic-settings>=2.6.0
+python-multipart>=0.0.12
+httpx>=0.27.0
+anyio>=4.6.0
+
+# Optional tunnel & MCP wrapper support
+pyngrok>=7.2.0
+mcp>=1.6.0
+
+# Testing
+pytest>=8.3.0

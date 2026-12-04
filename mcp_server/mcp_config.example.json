@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "qwen3-tts": {
+      "command": "python",
+      "args": [
+        "/path/to/tts-runtime/mcp_server/server.py"
+      ],
+      "env": {
+        "TTS_BASE_URL": "https://tts.yourdomain.com",
+        "TTS_API_KEY": "qtts_live_REPLACE_WITH_YOUR_API_KEY",
+        "TTS_OUTPUT_DIR": "/path/to/save/tts_outputs"
+      }
+    }
+  }
+}

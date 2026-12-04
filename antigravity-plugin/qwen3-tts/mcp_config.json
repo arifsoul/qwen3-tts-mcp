@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "qwen3-tts": {
+      "command": "python",
+      "args": [
+        "/GANTI/PATH/KE/.gemini/config/plugins/qwen3-tts/mcp_server/server.py"
+      ],
+      "env": {
+        "TTS_BASE_URL": "",
+        "TTS_API_KEY": "",
+        "TTS_OUTPUT_DIR": "./tts_outputs"
+      }
+    }
+  }
+}

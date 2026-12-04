@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+
+# Environment & Secrets
+.env
+data/secrets/
+*.key
+
+# Runtime data & caches
+hf_cache/
+data/hf_cache/
+data/logs/
+data/tmp/
+data/voices/
+tts_outputs/
+logs/
+*.log
+*.pid
+*.wav
+*.mp3
+*.ogg
+*.flac
