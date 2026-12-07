@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Keep `tts-runtime/colab_launcher.ipynb` synced to `Colab Notebooks/tts-runtime.ipynb`.
+Keep `qwen3-tts-mcp/colab_launcher.ipynb` synced to `Colab Notebooks/tts-runtime.ipynb`.
 
 Why file-copy + watcher instead of symlink:
 Google Drive FUSE does not expose POSIX symlinks reliably to the Google Colab web UI,
@@ -163,7 +163,7 @@ def print_status(source: Path, target: Path) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Sync tts-runtime/colab_launcher.ipynb -> Colab Notebooks/tts-runtime.ipynb."
+        description="Sync qwen3-tts-mcp/colab_launcher.ipynb -> Colab Notebooks/tts-runtime.ipynb."
     )
     parser.add_argument("--source", type=Path, default=DEFAULT_SOURCE)
     parser.add_argument("--target", type=Path, default=DEFAULT_TARGET)

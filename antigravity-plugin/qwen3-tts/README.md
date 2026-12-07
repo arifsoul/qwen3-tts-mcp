@@ -30,4 +30,4 @@ Setiap kali Colab dinyalakan ulang dan mendapat URL ngrok baru dari **Cell 6** `
 
 Agent akan otomatis memanggil tool `tts_configure`, memverifikasi `/health`, dan menyimpan URL/key terbaru ke `~/.config/qwen3-tts-mcp/connection.json` (tetap diingat untuk sesi chat berikutnya sampai Anda menggantinya lagi).
 
-> **Bonus (Google Drive Desktop)**: jika folder `tts-runtime` tersinkronisasi lokal lewat Google Drive for Desktop, Anda juga bisa menambahkan `"TTS_CONNECTION_FILE": "/path/ke/Google Drive/My Drive/tts-runtime/data/secrets/runtime_connection.json"` di `env` `mcp_config.json` agar URL terbaru otomatis terbaca tanpa perlu paste sama sekali.
+> **Bonus (Google Drive Desktop)**: jika folder `qwen3-tts-mcp` tersinkronisasi lokal lewat Google Drive for Desktop, Anda juga bisa menambahkan `"TTS_CONNECTION_FILE": "/path/ke/Google Drive/My Drive/qwen3-tts-mcp/data/secrets/runtime_connection.json"` di `env` `mcp_config.json` agar URL terbaru otomatis terbaca tanpa perlu paste sama sekali.

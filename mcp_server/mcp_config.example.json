@@ -3,7 +3,7 @@
     "qwen3-tts": {
       "command": "python",
       "args": [
-        "/path/to/tts-runtime/mcp_server/server.py"
+        "/path/to/qwen3-tts-mcp/mcp_server/server.py"
       ],
       "env": {
         "TTS_BASE_URL": "https://tts.yourdomain.com",

@@ -1,4 +1,4 @@
-# Qwen3-TTS Production Runtime (`tts-runtime`)
+# Qwen3-TTS Production Runtime (`qwen3-tts-mcp`)
 
 Production-ready **Qwen3-TTS** API server yang didesain khusus agar mudah dijalankan di **Google Colab** (untuk langsung menghasilkan **Public HTTPS `API_URL`** + **`API_KEY`**) maupun di server GPU / Docker production.
 
@@ -35,7 +35,7 @@ Production-ready **Qwen3-TTS** API server yang didesain khusus agar mudah dijala
 
 ### Opsi B — Via Terminal Colab
 ```bash
-cd /content/drive/MyDrive/tts-runtime
+cd /content/drive/MyDrive/qwen3-tts-mcp
 bash scripts/setup_colab.sh
 python3 scripts/colab_launch.py --tunnel cloudflared
 ```
@@ -178,7 +178,7 @@ Default `--tunnel cloudflared` menghasilkan URL acak `*.trycloudflare.com` (grat
      "mcpServers": {
        "qwen3-tts": {
          "command": "python",
-         "args": ["/path/to/tts-runtime/mcp_server/server.py"],
+         "args": ["/path/to/qwen3-tts-mcp/mcp_server/server.py"],
          "env": {
            "TTS_BASE_URL": "https://tts.domainanda.com",
            "TTS_API_KEY": "qtts_live_..."
