@@ -19,6 +19,7 @@ import torch
 
 from app.config import Settings
 from app.core.audio import adjust_speed, stitch_audio_chunks
+from app.core.emotion_dsp import apply_emotion_dsp
 from app.core.emotions import (
     build_instruct,
     parse_emotions,
@@ -704,7 +705,23 @@ class ModelManager:
 
         if model_key == "voice_clone" and mode != "instruct":
             profile = self.voice_store.get(resolved)
-            if mode == "prosody":
+            if mode == "tone_convert":
+                if profile is None:
+                    raise KeyError(f"Voice profile '{resolved}' not found.")
+                eff_lang = language if (language and language != "Auto") else profile.language
+                result = await self._synthesize_with_tone_convert(
+                    text=text,
+                    language=eff_lang,
+                    final_instruct=final_instruct,
+                    speed=speed,
+                    gen_kwargs=gen_kwargs,
+                    speaker_label=profile.voice_id,
+                    tgt_se_loader=lambda: self.tone_converter.extract_se_from_file(
+                        profile.audio_path, cache_key=profile.voice_id
+                    ),
+                )
+                applied = "tone_convert"
+            elif mode == "prosody":
                 result = await self.synthesize_voice_clone_by_id(
                     text=text,
                     voice_id=resolved,
@@ -728,21 +745,49 @@ class ModelManager:
                 )
                 applied = "voice_variant"
             else:
-                if profile is None:
-                    raise KeyError(f"Voice profile '{resolved}' not found.")
-                eff_lang = language if (language and language != "Auto") else profile.language
-                result = await self._synthesize_with_tone_convert(
+                # Keep the exact preset voice & Indonesian accent, then shape emotion acoustically
+                base_res = await self.synthesize_voice_clone_by_id(
                     text=text,
-                    language=eff_lang,
-                    final_instruct=final_instruct,
-                    speed=speed,
+                    voice_id=resolved,
+                    language=language,
+                    speed=1.0,
                     gen_kwargs=gen_kwargs,
-                    speaker_label=profile.voice_id,
-                    tgt_se_loader=lambda: self.tone_converter.extract_se_from_file(
-                        profile.audio_path, cache_key=profile.voice_id
-                    ),
                 )
-                applied = "tone_convert"
+                shaped_wav = await anyio.to_thread.run_sync(
+                    lambda: apply_emotion_dsp(
+                        base_res.wav,
+                        base_res.sample_rate,
+                        emotion=emotion,
+                        intensity=intensity,
+                        base_speed=speed,
+                        apply_speed=True,
+                    )
+                )
+                result = replace(base_res, wav=shaped_wav)
+                applied = "prosody_dsp"
+        elif model_key == "indonesian" and mode != "instruct":
+            # Keep native Indonesian 0.6B accent instead of routing to foreign-accented CustomVoice
+            base_res = await self._synthesize_custom_voice_core(
+                text=text,
+                model="indonesian",
+                speaker="indonesian_speaker",
+                language=language,
+                instruct=None,
+                speed=1.0,
+                gen_kwargs=gen_kwargs,
+            )
+            shaped_wav = await anyio.to_thread.run_sync(
+                lambda: apply_emotion_dsp(
+                    base_res.wav,
+                    base_res.sample_rate,
+                    emotion=emotion,
+                    intensity=intensity,
+                    base_speed=speed,
+                    apply_speed=True,
+                )
+            )
+            result = replace(base_res, wav=shaped_wav)
+            applied = "prosody_dsp"
         else:
             if model_key == "custom_voice":
                 cv_speaker = resolved
@@ -847,7 +892,10 @@ class ModelManager:
 
         assert first_res is not None
         combined = stitch_audio_chunks(
-            wav_parts, target_sr, pause_ms=self.settings.chunk_pause_ms
+            wav_parts,
+            target_sr,
+            pause_ms=min(self.settings.chunk_pause_ms, 80),
+            fade_ms=15,
         )
         return SynthesisResult(
             wav=combined,
@@ -965,39 +1013,35 @@ class ModelManager:
             target_sr = 24000
             used_emotions: List[str] = []
             used_modes: List[str] = []
-            tgt_se_cache: Any = None
-
-            def _get_oneshot_se() -> Any:
-                nonlocal tgt_se_cache
-                if tgt_se_cache is None:
-                    tgt_se_cache = self.tone_converter.extract_se_from_array(ref_wav, ref_sr)
-                return tgt_se_cache
-
             for seg in segments:
+                res = await self._synthesize_voice_clone_oneshot_core(
+                    text=seg.text,
+                    ref_wav=ref_wav,
+                    ref_sr=ref_sr,
+                    ref_text=ref_text,
+                    x_vector_only_mode=x_vector_only_mode,
+                    language=language,
+                    speed=1.0 if seg.emotion else speed,
+                    gen_kwargs=gen_kwargs,
+                )
                 if seg.emotion:
                     ems = parse_emotions(seg.emotion)
                     canonical = "+".join(e.id for e in ems)
-                    final_instruct = build_instruct(seg.emotion, seg.intensity, None)
-                    res = await self._synthesize_with_tone_convert(
-                        text=seg.text,
-                        language=language,
-                        final_instruct=final_instruct,
-                        speed=speed,
-                        gen_kwargs=gen_kwargs,
-                        speaker_label="oneshot_clone",
-                        tgt_se_loader=_get_oneshot_se,
+                    shaped_wav = await anyio.to_thread.run_sync(
+                        lambda r=res, s=seg: apply_emotion_dsp(
+                            r.wav,
+                            r.sample_rate,
+                            emotion=s.emotion or "",
+                            intensity=s.intensity,
+                            base_speed=speed,
+                            apply_speed=True,
+                        )
                     )
-                    res = replace(res, emotion=canonical, emotion_mode="tone_convert")
-                else:
-                    res = await self._synthesize_voice_clone_oneshot_core(
-                        text=seg.text,
-                        ref_wav=ref_wav,
-                        ref_sr=ref_sr,
-                        ref_text=ref_text,
-                        x_vector_only_mode=x_vector_only_mode,
-                        language=language,
-                        speed=speed,
-                        gen_kwargs=gen_kwargs,
+                    res = replace(
+                        res,
+                        wav=shaped_wav,
+                        emotion=canonical,
+                        emotion_mode="prosody_dsp",
                     )
                 if first_res is None:
                     first_res = res

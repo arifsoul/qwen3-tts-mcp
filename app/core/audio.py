@@ -200,15 +200,22 @@ def stitch_audio_chunks(
     chunks: List[np.ndarray],
     sample_rate: int,
     pause_ms: int = 180,
+    fade_ms: int = 12,
 ) -> np.ndarray:
-    """Concatenate synthesized waveforms with natural silence pauses and peak protection."""
+    """Concatenate synthesized waveforms with smooth edge fades, natural pauses, and peak protection."""
     clean_chunks: List[np.ndarray] = []
+    fade_samples = min(int(sample_rate * (fade_ms / 1000.0)), 1024) if fade_ms > 0 else 0
     for chunk in chunks:
         arr = np.asarray(chunk, dtype=np.float32)
         if arr.ndim > 1:
             arr = np.mean(arr, axis=1, dtype=np.float32)
-        arr = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0)
+        arr = np.nan_to_num(arr, nan=0.0, posinf=0.0, neginf=0.0).copy()
         if len(arr) > 0:
+            if fade_samples > 0 and len(arr) > fade_samples * 2:
+                fade_in = 0.5 * (1.0 - np.cos(np.linspace(0.0, np.pi, fade_samples, dtype=np.float32)))
+                fade_out = fade_in[::-1]
+                arr[:fade_samples] *= fade_in
+                arr[-fade_samples:] *= fade_out
             clean_chunks.append(arr)
 
     if not clean_chunks:

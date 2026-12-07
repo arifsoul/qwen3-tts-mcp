@@ -53,7 +53,7 @@ def test_inline_emotion_tag_parser():
     assert len(segs2) == 1 and "[1]" in segs2[0].text and "[00:12]" in segs2[0].text
 
 
-def test_emotions_endpoint_and_indonesian_emotion_uses_instruct(client_and_keys):  # noqa: F811
+def test_emotions_endpoint_and_indonesian_emotion_keeps_native_accent(client_and_keys):  # noqa: F811
     client, api_key, _ = client_and_keys
     h = {"Authorization": f"Bearer {api_key}"}
     r = client.get("/v1/emotions", headers=h)
@@ -66,9 +66,9 @@ def test_emotions_endpoint_and_indonesian_emotion_uses_instruct(client_and_keys)
         json={"text": "Aku sangat sedih hari ini.", "language": "id", "emotion": "sedih", "intensity": "high"},
     )
     assert r.status_code == 200
-    assert r.headers["X-TTS-Model"] == "custom_voice"
+    assert r.headers["X-TTS-Model"] == "indonesian"
     assert r.headers["X-TTS-Emotion"] == "sad"
-    assert r.headers["X-TTS-Emotion-Mode"] == "instruct"
+    assert r.headers["X-TTS-Emotion-Mode"] == "prosody_dsp"
 
     plain = client.post("/v1/tts/custom-voice", headers=h, json={"text": "Halo dunia.", "language": "id"})
     assert plain.headers["X-TTS-Model"] == "indonesian"
@@ -82,10 +82,10 @@ def test_inline_tags_across_languages(client_and_keys):  # noqa: F811
     client, api_key, _ = client_and_keys
     h = {"Authorization": f"Bearer {api_key}"}
 
-    for lang, text in [
-        ("id", "[sedih] Aku kecewa. [tertawa] Haha! [/] Biasa lagi."),
-        ("English", "[happy:high] What a great day! [whisper] Keep it secret."),
-        ("Japanese", "[excited] すごいですね！"),
+    for lang, expected_mode, text in [
+        ("id", "prosody_dsp", "[sedih] Aku kecewa. [tertawa] Haha! [/] Biasa lagi."),
+        ("English", "instruct", "[happy:high] What a great day! [whisper] Keep it secret."),
+        ("Japanese", "instruct", "[excited] すごいですね！"),
     ]:
         r = client.post(
             "/v1/tts/synthesize",
@@ -94,9 +94,10 @@ def test_inline_tags_across_languages(client_and_keys):  # noqa: F811
         )
         assert r.status_code == 200, r.text
         assert "X-TTS-Emotion" in r.headers
+        assert r.headers["X-TTS-Emotion-Mode"] == expected_mode
 
 
-def test_clone_voice_emotion_tone_convert_variant_and_tags(client_and_keys):  # noqa: F811
+def test_clone_voice_emotion_consistent_preset_and_overrides(client_and_keys):  # noqa: F811
     client, api_key, _ = client_and_keys
     h = {"Authorization": f"Bearer {api_key}"}
     wav = _make_sample_wav_bytes(5.0)
@@ -113,22 +114,31 @@ def test_clone_voice_emotion_tone_convert_variant_and_tags(client_and_keys):  # 
     r = client.post("/v1/tts/voice-clone", headers=h, json={"text": "Halo.", "voice_id": "bram", "emotion": "sad"})
     assert r.status_code == 200 and r.headers["X-TTS-Emotion-Mode"] == "voice_variant"
 
-    # Without sibling variant, auto mode uses two-stage OpenVoice v2 tone conversion
+    # Without sibling variant, auto mode keeps the exact preset voice + prosody_dsp (never mixed!)
     r = client.post("/v1/tts/voice-clone", headers=h, json={"text": "Halo.", "voice_id": "bram", "emotion": "angry"})
-    assert r.status_code == 200 and r.headers["X-TTS-Emotion-Mode"] == "tone_convert"
-    assert "openvoice_v2" in r.headers["X-TTS-Model-Repo"]
+    assert r.status_code == 200
+    assert r.headers["X-TTS-Model"] == "voice_clone"
+    assert r.headers["X-TTS-Emotion-Mode"] == "prosody_dsp"
 
-    # Inline tags on cloned preset voice work without top-level emotion
+    # Inline tags on cloned preset voice keep the exact same voice across tagged & neutral segments
     r = client.post(
         "/v1/tts/voice-clone",
         headers=h,
         json={"text": "[marah] Jangan ganggu! [/] Baiklah.", "voice_id": "bram", "language": "id"},
     )
     assert r.status_code == 200
+    assert r.headers["X-TTS-Model"] == "voice_clone"
     assert r.headers["X-TTS-Emotion"] == "angry"
-    assert r.headers["X-TTS-Emotion-Mode"] == "tone_convert"
+    assert r.headers["X-TTS-Emotion-Mode"] == "prosody_dsp"
 
-    # Explicit prosody / instruct overrides
+    # Explicit tone_convert / prosody / instruct overrides still work
+    r = client.post(
+        "/v1/tts/voice-clone",
+        headers=h,
+        json={"text": "Halo.", "voice_id": "bram", "emotion": "angry", "emotion_mode": "tone_convert"},
+    )
+    assert r.status_code == 200 and r.headers["X-TTS-Emotion-Mode"] == "tone_convert"
+
     r = client.post(
         "/v1/tts/voice-clone",
         headers=h,
