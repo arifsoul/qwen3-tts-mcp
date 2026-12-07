@@ -38,6 +38,8 @@ fi
 echo "[3/4] Installing Python packages from requirements.txt..."
 python3 -m pip install -q --upgrade pip
 python3 -m pip install -q -r "${PROJECT_DIR}/requirements.txt"
+python3 -c "import openvoice.models, openvoice.mel_processing, openvoice.utils" 2>/dev/null || \
+  python3 -m pip install -q --no-deps git+https://github.com/myshell-ai/OpenVoice.git
 
 # 4. Optional FlashAttention 2 for Ampere+ GPUs (L4 / A100 / RTX 30xx+)
 echo "[4/4] Checking GPU compute capability for FlashAttention 2..."

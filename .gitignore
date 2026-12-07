@@ -17,6 +17,7 @@ data/hf_cache/
 data/logs/
 data/tmp/
 data/voices/
+data/emotion_refs/
 tts_outputs/
 logs/
 *.log

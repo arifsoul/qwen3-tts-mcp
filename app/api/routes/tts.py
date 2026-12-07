@@ -14,6 +14,7 @@ from app.api.deps import (
     require_api_key,
 )
 from app.config import Settings
+from app.core.emotions import list_emotions
 from app.core.audio import (
     AudioProcessingError,
     decode_base64_audio,
@@ -63,6 +64,9 @@ def _build_audio_response(
         "X-TTS-Chunks": str(result.chunks_count),
         "X-TTS-Latency-Ms": str(result.elapsed_ms),
     }
+    if result.emotion:
+        headers["X-TTS-Emotion"] = result.emotion
+        headers["X-TTS-Emotion-Mode"] = result.emotion_mode or "none"
     remaining = getattr(request.state, "rate_limit_remaining", None)
     if remaining is not None:
         headers["X-RateLimit-Remaining"] = str(remaining)
@@ -90,6 +94,22 @@ def _map_inference_error(exc: Exception) -> HTTPException:
     )
 
 
+@router.get("/v1/emotions", summary="List supported emotions/expressions (EN + Bahasa Indonesia aliases)")
+async def list_supported_emotions() -> dict:
+    items = list_emotions()
+    return {
+        "emotions": items,
+        "total": len(items),
+        "intensities": ["low", "medium", "high"],
+        "inline_tag_syntax": "[emotion], [emotion:intensity], [emotion1+emotion2], [/] to reset",
+        "usage": (
+            "Pass `emotion` (and optional `intensity`) OR embed inline `[emotion]` tags directly "
+            "in `text` (e.g. '[sedih] Aku kecewa. [tertawa] Haha! [/] Normal.') across any language "
+            "and any built-in or cloned preset voice."
+        ),
+    }
+
+
 @router.post("/v1/tts/synthesize", summary="Unified smart-routed TTS synthesis")
 async def synthesize_unified(
     request: Request,
@@ -105,6 +125,9 @@ async def synthesize_unified(
             speaker=payload.voice,
             language=payload.language,
             instruct=payload.instruct,
+            emotion=payload.emotion,
+            intensity=payload.intensity,
+            emotion_mode=payload.emotion_mode,
             speed=payload.speed,
             gen_kwargs=payload.generation.to_kwargs() if payload.generation else None,
         )
@@ -131,6 +154,9 @@ async def synthesize_custom_voice(
             speaker=payload.speaker,
             language=payload.language,
             instruct=payload.instruct,
+            emotion=payload.emotion,
+            intensity=payload.intensity,
+            emotion_mode=payload.emotion_mode,
             speed=payload.speed,
             gen_kwargs=payload.generation.to_kwargs() if payload.generation else None,
         )
@@ -156,12 +182,16 @@ async def synthesize_voice_clone_json(
 
     try:
         if payload.voice_id:
-            result = await manager.synthesize_voice_clone_by_id(
+            result = await manager.synthesize_custom_voice(
                 text=payload.text,
-                voice_id=payload.voice_id,
+                model="voice_clone",
+                speaker=payload.voice_id,
                 language=payload.language,
                 speed=payload.speed,
                 gen_kwargs=gen_kwargs,
+                emotion=payload.emotion,
+                intensity=payload.intensity,
+                emotion_mode=payload.emotion_mode,
             )
             return _build_audio_response(request, result, payload.response_format)
 
@@ -192,6 +222,8 @@ async def synthesize_voice_clone_json(
             language=payload.language,
             speed=payload.speed,
             gen_kwargs=gen_kwargs,
+            emotion=payload.emotion,
+            intensity=payload.intensity,
         )
         return _build_audio_response(request, result, payload.response_format)
     except Exception as exc:
@@ -215,6 +247,8 @@ async def synthesize_voice_clone_upload(
     auto_transcribe: Optional[bool] = Form(default=None),
     response_format: AudioFormat = Form(default="wav"),
     speed: float = Form(default=1.0, ge=0.5, le=2.0),
+    emotion: Optional[str] = Form(default=None),
+    intensity: Optional[str] = Form(default=None),
     settings: Settings = Depends(get_app_settings),
     manager: ModelManager = Depends(get_model_manager),
     transcriber: AudioTranscriber = Depends(get_transcriber),
@@ -249,6 +283,8 @@ async def synthesize_voice_clone_upload(
             x_vector_only_mode=x_vector_only_mode,
             language=language,
             speed=speed,
+            emotion=emotion,
+            intensity=intensity,
         )
         return _build_audio_response(request, result, response_format)
     except Exception as exc:
@@ -273,6 +309,9 @@ async def openai_audio_speech(
             speaker=payload.voice,
             language=payload.language or "Auto",
             instruct=payload.instructions,
+            emotion=payload.emotion,
+            intensity=payload.intensity,
+            emotion_mode=payload.emotion_mode,
             speed=payload.speed,
         )
         return _build_audio_response(request, result, payload.response_format)

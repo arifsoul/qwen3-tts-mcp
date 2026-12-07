@@ -10,7 +10,7 @@ import os
 import threading
 import time
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Dict, List, Optional, Tuple
 
 import anyio
@@ -19,7 +19,14 @@ import torch
 
 from app.config import Settings
 from app.core.audio import adjust_speed, stitch_audio_chunks
+from app.core.emotions import (
+    build_instruct,
+    parse_emotions,
+    parse_tagged_segments,
+    prosody_speed,
+)
 from app.core.text_chunker import split_text_chunks
+from app.core.tone_converter import ToneColorConverterWrapper
 from app.core.voice_store import VoiceProfile, VoiceStore
 
 logger = logging.getLogger(__name__)
@@ -147,6 +154,8 @@ class SynthesisResult:
     language_used: str
     chunks_count: int
     elapsed_ms: float
+    emotion: Optional[str] = None
+    emotion_mode: Optional[str] = None  # instruct | voice_variant | prosody
 
 
 class _MockQwen3TTSModel:
@@ -244,6 +253,11 @@ class ModelManager:
         self.max_loaded_models = self._resolve_max_loaded_models()
 
         settings.apply_hf_env()
+
+        self.tone_converter = ToneColorConverterWrapper(
+            backend=settings.engine_backend,
+            device=self.resolved_device,
+        )
 
     def _detect_hardware_config(self) -> Tuple[str, torch.dtype, str]:
         req_dev = self.settings.device.strip().lower()
@@ -542,7 +556,7 @@ class ModelManager:
                     self.queued_inferences -= 1
             raise
 
-    async def synthesize_custom_voice(
+    async def _synthesize_custom_voice_core(
         self,
         text: str,
         model: str = "auto",
@@ -607,6 +621,249 @@ class ModelManager:
             language_used=qwen_lang,
             chunks_count=len(chunks),
             elapsed_ms=elapsed_ms,
+        )
+
+    async def _synthesize_with_tone_convert(
+        self,
+        text: str,
+        language: str,
+        final_instruct: Optional[str],
+        speed: float,
+        gen_kwargs: Optional[Dict[str, Any]],
+        speaker_label: str,
+        tgt_se_loader: Any,
+    ) -> SynthesisResult:
+        """Two-stage emotion transfer: CustomVoice (instruct) -> OpenVoice v2 ToneColorConverter."""
+        base_res = await self._synthesize_custom_voice_core(
+            text=text,
+            model="custom_voice",
+            speaker="Vivian",
+            language=language,
+            instruct=final_instruct,
+            speed=speed,
+            gen_kwargs=gen_kwargs,
+        )
+
+        def _convert() -> np.ndarray:
+            tgt_se = tgt_se_loader()
+            converted, _ = self.tone_converter.convert(
+                src_wav=base_res.wav,
+                src_sr=base_res.sample_rate,
+                tgt_se=tgt_se,
+            )
+            return converted
+
+        t0 = time.perf_counter()
+        converted_wav = await self._run_serialized(_convert)
+        convert_ms = (time.perf_counter() - t0) * 1000.0
+        return SynthesisResult(
+            wav=converted_wav,
+            sample_rate=base_res.sample_rate,
+            model_key="voice_clone",
+            model_id=f"{base_res.model_id}+openvoice_v2",
+            speaker_or_voice=speaker_label,
+            language_used=base_res.language_used,
+            chunks_count=base_res.chunks_count,
+            elapsed_ms=round(base_res.elapsed_ms + convert_ms, 2),
+        )
+
+    async def _synthesize_single_segment(
+        self,
+        text: str,
+        model: str = "auto",
+        speaker: Optional[str] = None,
+        language: str = "Auto",
+        instruct: Optional[str] = None,
+        speed: float = 1.0,
+        gen_kwargs: Optional[Dict[str, Any]] = None,
+        emotion: Optional[str] = None,
+        intensity: Optional[str] = None,
+        emotion_mode: str = "auto",
+    ) -> SynthesisResult:
+        if not (emotion and emotion.strip()):
+            return await self._synthesize_custom_voice_core(
+                text=text,
+                model=model,
+                speaker=speaker,
+                language=language,
+                instruct=instruct,
+                speed=speed,
+                gen_kwargs=gen_kwargs,
+            )
+
+        mode = (emotion_mode or "auto").strip().lower()
+        if mode not in {"auto", "tone_convert", "instruct", "prosody"}:
+            raise ValueError(
+                "emotion_mode must be 'auto', 'tone_convert', 'instruct', or 'prosody'."
+            )
+        emotions = parse_emotions(emotion)
+        canonical = "+".join(e.id for e in emotions)
+        final_instruct = build_instruct(emotion, intensity, instruct)
+
+        model_key, resolved = self.resolve_routing(model, speaker, language)
+
+        if model_key == "voice_clone" and mode != "instruct":
+            profile = self.voice_store.get(resolved)
+            if mode == "prosody":
+                result = await self.synthesize_voice_clone_by_id(
+                    text=text,
+                    voice_id=resolved,
+                    language=language,
+                    speed=prosody_speed(emotion, intensity, speed),
+                    gen_kwargs=gen_kwargs,
+                )
+                applied = "prosody"
+            elif (
+                mode == "auto"
+                and profile is not None
+                and (variant := self.voice_store.get(f"{profile.name}_{emotions[0].id}")) is not None
+                and variant.voice_id != profile.voice_id
+            ):
+                result = await self.synthesize_voice_clone_by_id(
+                    text=text,
+                    voice_id=variant.voice_id,
+                    language=language,
+                    speed=speed,
+                    gen_kwargs=gen_kwargs,
+                )
+                applied = "voice_variant"
+            else:
+                if profile is None:
+                    raise KeyError(f"Voice profile '{resolved}' not found.")
+                eff_lang = language if (language and language != "Auto") else profile.language
+                result = await self._synthesize_with_tone_convert(
+                    text=text,
+                    language=eff_lang,
+                    final_instruct=final_instruct,
+                    speed=speed,
+                    gen_kwargs=gen_kwargs,
+                    speaker_label=profile.voice_id,
+                    tgt_se_loader=lambda: self.tone_converter.extract_se_from_file(
+                        profile.audio_path, cache_key=profile.voice_id
+                    ),
+                )
+                applied = "tone_convert"
+        else:
+            if model_key == "custom_voice":
+                cv_speaker = resolved
+            elif speaker and speaker.strip().lower() in {k.lower() for k in CUSTOM_VOICE_SPEAKERS}:
+                cv_speaker = self._canonicalize_custom_speaker(speaker)
+            else:
+                cv_speaker = "Vivian"
+            result = await self._synthesize_custom_voice_core(
+                text=text,
+                model="custom_voice",
+                speaker=cv_speaker,
+                language=language,
+                instruct=final_instruct,
+                speed=speed,
+                gen_kwargs=gen_kwargs,
+            )
+            applied = "instruct"
+
+        return replace(result, emotion=canonical, emotion_mode=applied)
+
+    async def synthesize_custom_voice(
+        self,
+        text: str,
+        model: str = "auto",
+        speaker: Optional[str] = None,
+        language: str = "Auto",
+        instruct: Optional[str] = None,
+        speed: float = 1.0,
+        gen_kwargs: Optional[Dict[str, Any]] = None,
+        emotion: Optional[str] = None,
+        intensity: Optional[str] = None,
+        emotion_mode: str = "auto",
+    ) -> SynthesisResult:
+        """Synthesize speech with optional emotion/expression control and inline `[emotion]` tags.
+
+        Emotion strategy:
+        - Inline tags like `[sedih] Aku kecewa. [tertawa] Haha! [/] Normal` work in any language.
+        - Built-in / Indonesian speaker -> real emotion via 1.7B CustomVoice `instruct`.
+        - Registered cloned voice -> two-stage `tone_convert` (CustomVoice `instruct` ->
+          OpenVoice v2 ToneColorConverter to preserve the preset voice's timbre), or
+          `<voice>_<emotion>` (`voice_variant`) if registered.
+        """
+        segments, used_tags = parse_tagged_segments(
+            text, default_emotion=emotion, default_intensity=intensity
+        )
+        if not segments:
+            raise ValueError("Input text is empty after normalization.")
+
+        if not used_tags and len(segments) == 1:
+            seg = segments[0]
+            return await self._synthesize_single_segment(
+                text=seg.text,
+                model=model,
+                speaker=speaker,
+                language=language,
+                instruct=instruct,
+                speed=speed,
+                gen_kwargs=gen_kwargs,
+                emotion=seg.emotion,
+                intensity=seg.intensity,
+                emotion_mode=emotion_mode,
+            )
+
+        wav_parts: List[np.ndarray] = []
+        total_chunks = 0
+        total_ms = 0.0
+        first_res: Optional[SynthesisResult] = None
+        target_sr = 24000
+        used_emotions: List[str] = []
+        used_modes: List[str] = []
+
+        for seg in segments:
+            res = await self._synthesize_single_segment(
+                text=seg.text,
+                model=model,
+                speaker=speaker,
+                language=language,
+                instruct=instruct,
+                speed=speed,
+                gen_kwargs=gen_kwargs,
+                emotion=seg.emotion,
+                intensity=seg.intensity,
+                emotion_mode=emotion_mode,
+            )
+            if first_res is None:
+                first_res = res
+                target_sr = res.sample_rate
+            wav = res.wav
+            if res.sample_rate != target_sr:
+                import librosa
+
+                wav = librosa.resample(
+                    wav, orig_sr=res.sample_rate, target_sr=target_sr
+                ).astype(np.float32)
+            wav_parts.append(wav)
+            total_chunks += res.chunks_count
+            total_ms += res.elapsed_ms
+            if res.emotion and res.emotion not in used_emotions:
+                used_emotions.append(res.emotion)
+            if res.emotion_mode and res.emotion_mode not in used_modes:
+                used_modes.append(res.emotion_mode)
+
+        assert first_res is not None
+        combined = stitch_audio_chunks(
+            wav_parts, target_sr, pause_ms=self.settings.chunk_pause_ms
+        )
+        return SynthesisResult(
+            wav=combined,
+            sample_rate=target_sr,
+            model_key=first_res.model_key,
+            model_id=first_res.model_id,
+            speaker_or_voice=first_res.speaker_or_voice,
+            language_used=first_res.language_used,
+            chunks_count=total_chunks,
+            elapsed_ms=round(total_ms, 2),
+            emotion=",".join(used_emotions) if used_emotions else None,
+            emotion_mode=(
+                used_modes[0]
+                if len(used_modes) == 1
+                else ("mixed" if used_modes else None)
+            ),
         )
 
     async def synthesize_voice_clone_by_id(
@@ -682,6 +939,117 @@ class ModelManager:
         )
 
     async def synthesize_voice_clone_oneshot(
+        self,
+        text: str,
+        ref_wav: np.ndarray,
+        ref_sr: int,
+        ref_text: Optional[str] = None,
+        x_vector_only_mode: Optional[bool] = None,
+        language: str = "Auto",
+        speed: float = 1.0,
+        gen_kwargs: Optional[Dict[str, Any]] = None,
+        emotion: Optional[str] = None,
+        intensity: Optional[str] = None,
+    ) -> SynthesisResult:
+        segments, used_tags = parse_tagged_segments(
+            text, default_emotion=emotion, default_intensity=intensity
+        )
+        if not segments:
+            raise ValueError("Input text is empty after normalization.")
+
+        if used_tags or (emotion and emotion.strip()):
+            wav_parts: List[np.ndarray] = []
+            total_chunks = 0
+            total_ms = 0.0
+            first_res: Optional[SynthesisResult] = None
+            target_sr = 24000
+            used_emotions: List[str] = []
+            used_modes: List[str] = []
+            tgt_se_cache: Any = None
+
+            def _get_oneshot_se() -> Any:
+                nonlocal tgt_se_cache
+                if tgt_se_cache is None:
+                    tgt_se_cache = self.tone_converter.extract_se_from_array(ref_wav, ref_sr)
+                return tgt_se_cache
+
+            for seg in segments:
+                if seg.emotion:
+                    ems = parse_emotions(seg.emotion)
+                    canonical = "+".join(e.id for e in ems)
+                    final_instruct = build_instruct(seg.emotion, seg.intensity, None)
+                    res = await self._synthesize_with_tone_convert(
+                        text=seg.text,
+                        language=language,
+                        final_instruct=final_instruct,
+                        speed=speed,
+                        gen_kwargs=gen_kwargs,
+                        speaker_label="oneshot_clone",
+                        tgt_se_loader=_get_oneshot_se,
+                    )
+                    res = replace(res, emotion=canonical, emotion_mode="tone_convert")
+                else:
+                    res = await self._synthesize_voice_clone_oneshot_core(
+                        text=seg.text,
+                        ref_wav=ref_wav,
+                        ref_sr=ref_sr,
+                        ref_text=ref_text,
+                        x_vector_only_mode=x_vector_only_mode,
+                        language=language,
+                        speed=speed,
+                        gen_kwargs=gen_kwargs,
+                    )
+                if first_res is None:
+                    first_res = res
+                    target_sr = res.sample_rate
+                wav = res.wav
+                if res.sample_rate != target_sr:
+                    import librosa
+
+                    wav = librosa.resample(
+                        wav, orig_sr=res.sample_rate, target_sr=target_sr
+                    ).astype(np.float32)
+                wav_parts.append(wav)
+                total_chunks += res.chunks_count
+                total_ms += res.elapsed_ms
+                if res.emotion and res.emotion not in used_emotions:
+                    used_emotions.append(res.emotion)
+                if res.emotion_mode and res.emotion_mode not in used_modes:
+                    used_modes.append(res.emotion_mode)
+
+            assert first_res is not None
+            combined = stitch_audio_chunks(
+                wav_parts, target_sr, pause_ms=self.settings.chunk_pause_ms
+            )
+            return SynthesisResult(
+                wav=combined,
+                sample_rate=target_sr,
+                model_key=first_res.model_key,
+                model_id=first_res.model_id,
+                speaker_or_voice="oneshot_clone",
+                language_used=first_res.language_used,
+                chunks_count=total_chunks,
+                elapsed_ms=round(total_ms, 2),
+                emotion=",".join(used_emotions) if used_emotions else None,
+                emotion_mode=(
+                    used_modes[0]
+                    if len(used_modes) == 1
+                    else ("mixed" if used_modes else None)
+                ),
+            )
+
+        return await self._synthesize_voice_clone_oneshot_core(
+            text=segments[0].text,
+            ref_wav=ref_wav,
+            ref_sr=ref_sr,
+            ref_text=ref_text,
+            x_vector_only_mode=x_vector_only_mode,
+            language=language,
+            speed=speed,
+            gen_kwargs=gen_kwargs,
+        )
+
+    async def _synthesize_voice_clone_oneshot_core(
         self,
         text: str,
         ref_wav: np.ndarray,

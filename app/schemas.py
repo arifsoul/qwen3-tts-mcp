@@ -60,6 +60,19 @@ class CustomVoiceRequest(BaseModel):
         max_length=500,
         description="Optional natural-language style/emotion instruction (supported by 1.7B CustomVoice).",
     )
+    emotion: Optional[str] = Field(
+        default=None,
+        max_length=100,
+        description=(
+            "Emotion/expression, e.g. 'happy', 'sedih', 'marah', or a blend 'sad+hopeful'. "
+            "See GET /v1/emotions. Works for Indonesian text too."
+        ),
+    )
+    intensity: Optional[str] = Field(default=None, description="'low', 'medium' (default) or 'high'.")
+    emotion_mode: str = Field(
+        default="auto",
+        description="'auto' (cloned voice -> variant/prosody, built-in -> instruct) or 'instruct' (force real emotion via CustomVoice).",
+    )
     response_format: AudioFormat = Field(default="wav")
     speed: float = Field(default=1.0, ge=0.5, le=2.0)
     generation: Optional[GenerationParams] = None
@@ -100,6 +113,12 @@ class VoiceCloneJSONRequest(BaseModel):
         default=None,
         description="Override server default for Whisper auto-transcription when ref_text is omitted.",
     )
+    emotion: Optional[str] = Field(default=None, max_length=100, description="Emotion for voice cloning (uses '<name>_<emotion>' variant or two-stage OpenVoice v2 tone conversion).")
+    intensity: Optional[str] = Field(default=None)
+    emotion_mode: str = Field(
+        default="auto",
+        description="'auto', 'tone_convert', 'instruct', or 'prosody'.",
+    )
     response_format: AudioFormat = Field(default="wav")
     speed: float = Field(default=1.0, ge=0.5, le=2.0)
     generation: Optional[GenerationParams] = None
@@ -127,6 +146,19 @@ class UnifiedSynthesizeRequest(BaseModel):
     )
     language: str = Field(default="Auto")
     instruct: Optional[str] = Field(default=None, max_length=500)
+    emotion: Optional[str] = Field(
+        default=None,
+        max_length=100,
+        description=(
+            "Emotion/expression, e.g. 'happy', 'sedih', 'marah', or a blend 'sad+hopeful'. "
+            "See GET /v1/emotions. Works for Indonesian text too."
+        ),
+    )
+    intensity: Optional[str] = Field(default=None, description="'low', 'medium' (default) or 'high'.")
+    emotion_mode: str = Field(
+        default="auto",
+        description="'auto' (cloned voice -> variant/prosody, built-in -> instruct) or 'instruct' (force real emotion via CustomVoice).",
+    )
     response_format: AudioFormat = Field(default="wav")
     speed: float = Field(default=1.0, ge=0.5, le=2.0)
     generation: Optional[GenerationParams] = None
@@ -150,6 +182,19 @@ class OpenAISpeechRequest(BaseModel):
     speed: float = Field(default=1.0, ge=0.5, le=2.0)
     language: Optional[str] = Field(default=None)
     instructions: Optional[str] = Field(default=None, max_length=500)
+    emotion: Optional[str] = Field(
+        default=None,
+        max_length=100,
+        description=(
+            "Emotion/expression, e.g. 'happy', 'sedih', 'marah', or a blend 'sad+hopeful'. "
+            "See GET /v1/emotions. Works for Indonesian text too."
+        ),
+    )
+    intensity: Optional[str] = Field(default=None, description="'low', 'medium' (default) or 'high'.")
+    emotion_mode: str = Field(
+        default="auto",
+        description="'auto' (cloned voice -> variant/prosody, built-in -> instruct) or 'instruct' (force real emotion via CustomVoice).",
+    )
 
 
 class VoiceProfileResponse(BaseModel):

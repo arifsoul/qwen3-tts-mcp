@@ -59,3 +59,7 @@ Built-in `tts_custom_voice` speakers: `Vivian`, `Serena`, `Uncle_Fu`, `Dylan`, `
    - If the user plans to generate multiple lines with the same voice, register it once with `tts_register_voice` and reuse `voice_id` in `tts_voice_clone`. Use `tts_transcribe_voice` to upgrade any older profile missing `ref_text`.
 4. **Report output clearly**:
    - After synthesis, report `saved_path`, `format`, `bytes`, `model`, and `latency_ms` returned by the MCP tool.
+
+## Emotion / expression
+
+Use `emotion` (e.g. `happy`/`senang`, `sad`/`sedih`, `angry`/`marah`, `whisper`/`berbisik`, blends like `sad+hopeful`) and optional `intensity` (low/medium/high) with `tts_custom_voice` (also works for Indonesian text) or `tts_voice_clone` (with `voice_id`). Call `tts_list_emotions` for the full list. Check `emotion_mode` in the result: `instruct` (real), `voice_variant` (`<name>_<emotion>` voice), or `prosody` (tempo only).

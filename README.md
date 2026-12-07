@@ -25,6 +25,27 @@ Production-ready **Qwen3-TTS** API server yang didesain khusus agar mudah dijala
 
 ---
 
+
+## Emosi & Ekspresi (Inline Tag + Preset Voice Clone, Semua Bahasa)
+
+Tambahkan `emotion` (dan opsional `intensity`: `low`/`medium`/`high`) **atau** sisipkan tag kurung siku langsung di dalam `text`:
+```text
+[sedih] Aku kecewa. [tertawa] Haha! [/] Normal lagi.
+```
+Tag mendukung intensitas per segmen (`[sedih:high]`, `[marah:tinggi]`), blend (`[sedih+berharap]`), dan reset (`[/]`). Lebih dari 40 emosi/gaya tersedia dengan alias Inggris & Indonesia (`senang`, `sedih`, `marah`, `berbisik`, `bercerita`, `menangis`, ...). Daftar lengkap: `GET /v1/emotions` (MCP: `tts_list_emotions`). Berlaku di semua bahasa (Indonesia, Inggris, Jepang, Mandarin, dll.).
+
+| Suara | Cara emosi diterapkan (`X-TTS-Emotion-Mode`) |
+|---|---|
+| Speaker bawaan / teks Indonesia | `instruct`: otomatis dialihkan ke model 1.7B CustomVoice (model 0.6B Indonesia tidak mendukung instruct) |
+| Voice clone / preset (`voice_id` atau one-shot) | `voice_variant`: memakai `<nama>_<emosi>` bila terdaftar; jika tidak ada, **dua tahap (`tone_convert`)**: ekspresi dirender via CustomVoice (`instruct`) lalu timbre diubah ke suara preset dengan **OpenVoice v2 ToneColorConverter (MIT)** |
+| `emotion_mode="prosody"` | Khusus voice clone: suara asli dipertahankan, hanya tempo disesuaikan |
+| `emotion_mode="instruct"` | Paksa emosi langsung lewat CustomVoice (identitas suara clone tidak dipertahankan) |
+
+```bash
+curl -X POST $BASE_URL/v1/tts/voice-clone -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" \
+  -d '{"text":"[sedih] Aku benar-benar kecewa. [tertawa] Tapi sudahlah!","voice_id":"bram","language":"id"}' -o bram_emosi.wav
+```
+
 ## Cara Cepat Menjalankan di Google Colab (Dapat `API_URL` + `API_KEY`)
 
 ### Opsi A — Menggunakan Notebook `colab_launcher.ipynb`

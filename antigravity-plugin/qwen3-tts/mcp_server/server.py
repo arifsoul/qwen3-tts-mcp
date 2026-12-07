@@ -214,6 +214,8 @@ def _save_audio_result(
         "sample_rate": resp.headers.get("X-TTS-Sample-Rate"),
         "chunks": resp.headers.get("X-TTS-Chunks"),
         "latency_ms": resp.headers.get("X-TTS-Latency-Ms"),
+        "emotion": resp.headers.get("X-TTS-Emotion"),
+        "emotion_mode": resp.headers.get("X-TTS-Emotion-Mode"),
     }
     if return_base64:
         result["audio_base64"] = base64.b64encode(resp.content).decode("ascii")
@@ -347,6 +349,8 @@ def tts_list_models_and_speakers(
 @mcp.tool()
 def tts_indonesian(
     text: str,
+    emotion: Optional[str] = None,
+    intensity: Optional[Literal["low", "medium", "high"]] = None,
     response_format: Literal["wav", "mp3", "ogg", "opus", "flac", "pcm"] = "wav",
     speed: float = 1.0,
     output_path: Optional[str] = None,
@@ -356,26 +360,48 @@ def tts_indonesian(
 ) -> Dict[str, Any]:
     """
     Synthesize natural Bahasa Indonesia speech using `alkhrzmy/qwen3-tts-0.6b-indonesian`.
+    Supports `emotion`, `intensity`, and inline `[emotion]` tags (e.g. `[sedih] Aku kecewa. [/] Normal.`).
     Saves audio to `output_path` (or TTS_OUTPUT_DIR) and returns file path + synthesis metadata.
     Optional `base_url` and `api_key` override the active connection for this call.
     """
     client, should_close, headers = _get_client(base_url, api_key)
     try:
+        payload: Dict[str, Any] = {
+            "text": text,
+            "model": "qwen3-indonesian",
+            "speaker": "indonesian_speaker",
+            "language": "id",
+            "response_format": response_format,
+            "speed": speed,
+        }
+        if emotion:
+            payload["emotion"] = emotion
+        if intensity:
+            payload["intensity"] = intensity
         resp = client.post(
             "/v1/tts/custom-voice",
             headers=headers,
-            json={
-                "text": text,
-                "model": "qwen3-indonesian",
-                "speaker": "indonesian_speaker",
-                "language": "id",
-                "response_format": response_format,
-                "speed": speed,
-            },
+            json=payload,
         )
         return _save_audio_result(
             resp, output_path=output_path, prefix="tts_id", fmt=response_format, return_base64=return_base64
         )
+    finally:
+        if should_close:
+            client.close()
+
+
+@mcp.tool()
+def tts_list_emotions(
+    base_url: Optional[str] = None,
+    api_key: Optional[str] = None,
+) -> Dict[str, Any]:
+    """List all supported emotions/expressions (English + Bahasa Indonesia aliases) and intensities."""
+    client, should_close, headers = _get_client(base_url, api_key)
+    try:
+        resp = client.get("/v1/emotions", headers=headers)
+        resp.raise_for_status()
+        return resp.json()
     finally:
         if should_close:
             client.close()
@@ -387,6 +413,8 @@ def tts_custom_voice(
     speaker: str = "Vivian",
     language: str = "Auto",
     instruct: Optional[str] = None,
+    emotion: Optional[str] = None,
+    intensity: Optional[Literal["low", "medium", "high"]] = None,
     response_format: Literal["wav", "mp3", "ogg", "opus", "flac", "pcm"] = "wav",
     speed: float = 1.0,
     output_path: Optional[str] = None,
@@ -397,6 +425,8 @@ def tts_custom_voice(
     """
     Synthesize multilingual speech with style/emotion instructions using `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice`.
     Built-in speakers: Vivian, Serena, Uncle_Fu, Dylan, Eric, Ryan, Aiden, Ono_Anna, Sohee.
+    `emotion` accepts English or Indonesian names (happy/senang, sad/sedih, angry/marah, whisper/berbisik, ...)
+    or blends like 'sad+hopeful'; use `tts_list_emotions` for the full list. Works for Indonesian text too.
     Optional `base_url` and `api_key` override the active connection for this call.
     """
     client, should_close, headers = _get_client(base_url, api_key)
@@ -411,6 +441,10 @@ def tts_custom_voice(
         }
         if instruct:
             payload["instruct"] = instruct
+        if emotion:
+            payload["emotion"] = emotion
+        if intensity:
+            payload["intensity"] = intensity
         resp = client.post("/v1/tts/custom-voice", headers=headers, json=payload)
         return _save_audio_result(
             resp, output_path=output_path, prefix="tts_custom", fmt=response_format, return_base64=return_base64
@@ -505,6 +539,8 @@ def tts_voice_clone(
     language: str = "Auto",
     auto_transcribe: Optional[bool] = None,
     x_vector_only_mode: Optional[bool] = None,
+    emotion: Optional[str] = None,
+    intensity: Optional[Literal["low", "medium", "high"]] = None,
     response_format: Literal["wav", "mp3", "ogg", "opus", "flac", "pcm"] = "wav",
     speed: float = 1.0,
     output_path: Optional[str] = None,
@@ -513,7 +549,9 @@ def tts_voice_clone(
     api_key: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Synthesize speech using Voice Cloning.
+    Synthesize speech using Voice Cloning with emotion/expression support.
+    Supports `emotion`, `intensity`, and inline `[emotion]` tags in `text` (e.g. `[sedih] Aku kecewa. [tertawa] Haha! [/] Normal.`) across all languages.
+    For emotional segments, renders expression via CustomVoice and applies the cloned voice's timbre using OpenVoice v2 ToneColorConverter (or `<name>_<emotion>` if registered).
     Provide EITHER `voice_id` (registered via `tts_register_voice`) OR `ref_audio_path` (one-shot local audio file).
     For one-shot cloning, if `ref_text` is omitted the server automatically transcribes `ref_audio_path` with Whisper for ICL mode.
     Optional `base_url` and `api_key` override the active connection for this call.
@@ -533,6 +571,8 @@ def tts_voice_clone(
                     "language": language,
                     "response_format": response_format,
                     "speed": speed,
+                    **({"emotion": emotion} if emotion else {}),
+                    **({"intensity": intensity} if intensity else {}),
                 },
             )
         else:
@@ -552,6 +592,10 @@ def tts_voice_clone(
                 form["auto_transcribe"] = "true" if auto_transcribe else "false"
             if x_vector_only_mode is not None:
                 form["x_vector_only_mode"] = "true" if x_vector_only_mode else "false"
+            if emotion:
+                form["emotion"] = emotion
+            if intensity:
+                form["intensity"] = intensity
             with open(audio_file, "rb") as fh:
                 resp = client.post(
                     "/v1/tts/voice-clone/upload",
